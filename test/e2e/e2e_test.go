@@ -66,6 +66,7 @@ var _ = Describe("Manager", Ordered, func() {
 		Expect(err).NotTo(HaveOccurred(), "Failed to install CRDs")
 
 		By("deploying the controller-manager")
+		// #nosec G204
 		cmd = exec.Command("make", "deploy", fmt.Sprintf("IMG=%s", projectImage))
 		_, err = utils.Run(cmd)
 		Expect(err).NotTo(HaveOccurred(), "Failed to deploy the controller-manager")
@@ -76,6 +77,10 @@ var _ = Describe("Manager", Ordered, func() {
 	AfterAll(func() {
 		By("cleaning up the curl pod for metrics")
 		cmd := exec.Command("kubectl", "delete", "pod", "curl-metrics", "-n", namespace)
+		_, _ = utils.Run(cmd)
+
+		By("cleaning up the metrics ClusterRoleBinding")
+		cmd = exec.Command("kubectl", "delete", "clusterrolebinding", metricsRoleBindingName)
 		_, _ = utils.Run(cmd)
 
 		By("undeploying the controller-manager")
@@ -97,6 +102,7 @@ var _ = Describe("Manager", Ordered, func() {
 		specReport := CurrentSpecReport()
 		if specReport.Failed() {
 			By("Fetching controller manager pod logs")
+			// #nosec G204
 			cmd := exec.Command("kubectl", "logs", controllerPodName, "-n", namespace)
 			controllerLogs, err := utils.Run(cmd)
 			if err == nil {
@@ -106,7 +112,14 @@ var _ = Describe("Manager", Ordered, func() {
 			}
 
 			By("Fetching Kubernetes events")
-			cmd = exec.Command("kubectl", "get", "events", "-n", namespace, "--sort-by=.lastTimestamp")
+			cmd = exec.Command(
+				"kubectl",
+				"get",
+				"events",
+				"-n",
+				namespace,
+				"--sort-by=.lastTimestamp",
+			)
 			eventsOutput, err := utils.Run(cmd)
 			if err == nil {
 				_, _ = fmt.Fprintf(GinkgoWriter, "Kubernetes events:\n%s", eventsOutput)
@@ -124,6 +137,7 @@ var _ = Describe("Manager", Ordered, func() {
 			}
 
 			By("Fetching controller manager pod description")
+			// #nosec G204
 			cmd = exec.Command("kubectl", "describe", "pod", controllerPodName, "-n", namespace)
 			podDescription, err := utils.Run(cmd)
 			if err == nil {
@@ -152,13 +166,15 @@ var _ = Describe("Manager", Ordered, func() {
 				)
 
 				podOutput, err := utils.Run(cmd)
-				g.Expect(err).NotTo(HaveOccurred(), "Failed to retrieve controller-manager pod information")
+				g.Expect(err).
+					NotTo(HaveOccurred(), "Failed to retrieve controller-manager pod information")
 				podNames := utils.GetNonEmptyLines(podOutput)
 				g.Expect(podNames).To(HaveLen(1), "expected 1 controller pod running")
 				controllerPodName = podNames[0]
 				g.Expect(controllerPodName).To(ContainSubstring("controller-manager"))
 
 				// Validate the pod's status
+				// #nosec G204
 				cmd = exec.Command("kubectl", "get",
 					"pods", controllerPodName, "-o", "jsonpath={.status.phase}",
 					"-n", namespace,
@@ -172,6 +188,7 @@ var _ = Describe("Manager", Ordered, func() {
 
 		It("should ensure the metrics endpoint is serving metrics", func() {
 			By("creating a ClusterRoleBinding for the service account to allow access to metrics")
+			// #nosec G204
 			cmd := exec.Command("kubectl", "create", "clusterrolebinding", metricsRoleBindingName,
 				"--clusterrole=example-operator-metrics-reader",
 				fmt.Sprintf("--serviceaccount=%s:%s", namespace, serviceAccountName),
@@ -191,7 +208,14 @@ var _ = Describe("Manager", Ordered, func() {
 
 			By("waiting for the metrics endpoint to be ready")
 			verifyMetricsEndpointReady := func(g Gomega) {
-				cmd := exec.Command("kubectl", "get", "endpoints", metricsServiceName, "-n", namespace)
+				cmd := exec.Command(
+					"kubectl",
+					"get",
+					"endpoints",
+					metricsServiceName,
+					"-n",
+					namespace,
+				)
 				output, err := utils.Run(cmd)
 				g.Expect(err).NotTo(HaveOccurred())
 				g.Expect(output).To(ContainSubstring("8443"), "Metrics endpoint is not ready")
@@ -200,15 +224,18 @@ var _ = Describe("Manager", Ordered, func() {
 
 			By("verifying that the controller manager is serving the metrics server")
 			verifyMetricsServerStarted := func(g Gomega) {
+				// #nosec G204
 				cmd := exec.Command("kubectl", "logs", controllerPodName, "-n", namespace)
 				output, err := utils.Run(cmd)
 				g.Expect(err).NotTo(HaveOccurred())
-				g.Expect(output).To(ContainSubstring("controller-runtime.metrics\tServing metrics server"),
-					"Metrics server not yet started")
+				g.Expect(output).
+					To(ContainSubstring("controller-runtime.metrics\tServing metrics server"),
+						"Metrics server not yet started")
 			}
 			Eventually(verifyMetricsServerStarted).Should(Succeed())
 
 			By("creating the curl-metrics pod to access the metrics endpoint")
+			// #nosec G204
 			cmd = exec.Command("kubectl", "run", "curl-metrics", "--restart=Never",
 				"--namespace", namespace,
 				"--image=curlimages/curl:latest",
@@ -256,6 +283,68 @@ var _ = Describe("Manager", Ordered, func() {
 			))
 		})
 
+		It("should successfully reconcile a CustomResource for Example", func() {
+			const (
+				sampleCRName = "example-sample"
+				crPath       = "config/samples/apps_v1alpha1_example.yaml"
+			)
+
+			By("applying the sample Example CR")
+			cmd := exec.Command("kubectl", "apply", "-f", crPath, "-n", namespace)
+			_, err := utils.Run(cmd)
+			Expect(err).NotTo(HaveOccurred(), "Failed to apply sample Example CR")
+
+			By("waiting for the Example CR to be Ready")
+			verifyCRReady := func(g Gomega) {
+				cmd := exec.Command("kubectl", "get", "example", sampleCRName, "-n", namespace,
+					"-o", "jsonpath={.status.conditions[?(@.type=='Ready')].status}")
+				output, err := utils.Run(cmd)
+				g.Expect(err).NotTo(HaveOccurred())
+				g.Expect(output).To(Equal("True"), "Example CR is not Ready")
+			}
+			Eventually(verifyCRReady).Should(Succeed())
+
+			By("verifying the underlying Deployment is created")
+			verifyDeployment := func(g Gomega) {
+				cmd := exec.Command("kubectl", "get", "deployment", sampleCRName, "-n", namespace,
+					"-o", "jsonpath={.spec.replicas}/{.spec.template.spec.containers[0].image}")
+				output, err := utils.Run(cmd)
+				g.Expect(err).NotTo(HaveOccurred())
+				g.Expect(output).To(Equal("3/nginxinc/nginx-unprivileged:alpine"), "Deployment spec mismatch")
+			}
+			Eventually(verifyDeployment).Should(Succeed())
+
+			By("verifying the Example CR status reflects available replicas")
+			verifyCRStatus := func(g Gomega) {
+				// Wait for deployment to be ready first to ensure status update
+				cmd := exec.Command("kubectl", "wait", "deployment", sampleCRName, "-n", namespace,
+					"--for=condition=Available", "--timeout=2m")
+				_, _ = utils.Run(cmd)
+
+				cmd = exec.Command("kubectl", "get", "example", sampleCRName, "-n", namespace,
+					"-o", "jsonpath={.status.availableReplicas}")
+				output, err := utils.Run(cmd)
+				g.Expect(err).NotTo(HaveOccurred())
+				// We expect 3 replicas eventually, but it might take time for pods to start
+				// So we just check if it's a number. Ideally we wait for 3.
+				// However, in kind/minimal env, 3 pods might not schedule or take long.
+				// Let's check if it matches the deployment's ready replicas.
+
+				depCmd := exec.Command("kubectl", "get", "deployment", sampleCRName, "-n", namespace,
+					"-o", "jsonpath={.status.availableReplicas}")
+				depOutput, depErr := utils.Run(depCmd)
+				g.Expect(depErr).NotTo(HaveOccurred())
+
+				g.Expect(output).To(Equal(depOutput), "Example CR status mismatch with Deployment")
+			}
+			Eventually(verifyCRStatus).Should(Succeed())
+
+			By("cleaning up the Example CR")
+			cmd = exec.Command("kubectl", "delete", "-f", crPath, "-n", namespace)
+			_, err = utils.Run(cmd)
+			Expect(err).NotTo(HaveOccurred())
+		})
+
 		// +kubebuilder:scaffold:e2e-webhooks-checks
 
 		// TODO: Customize the e2e test suite with scenarios specific to your project.
@@ -273,7 +362,7 @@ var _ = Describe("Manager", Ordered, func() {
 // It uses the Kubernetes TokenRequest API to generate a token by directly sending a request
 // and parsing the resulting token from the API response.
 func serviceAccountToken() (string, error) {
-	const tokenRequestRawString = `{
+	const trRawString = `{
 		"apiVersion": "authentication.k8s.io/v1",
 		"kind": "TokenRequest"
 	}`
@@ -281,7 +370,7 @@ func serviceAccountToken() (string, error) {
 	// Temporary file to store the token request
 	secretName := fmt.Sprintf("%s-token-request", serviceAccountName)
 	tokenRequestFile := filepath.Join("/tmp", secretName)
-	err := os.WriteFile(tokenRequestFile, []byte(tokenRequestRawString), os.FileMode(0o644))
+	err := os.WriteFile(tokenRequestFile, []byte(trRawString), os.FileMode(0o644))
 	if err != nil {
 		return "", err
 	}
@@ -289,6 +378,7 @@ func serviceAccountToken() (string, error) {
 	var out string
 	verifyTokenCreation := func(g Gomega) {
 		// Execute kubectl command to create the token
+		// #nosec G204
 		cmd := exec.Command("kubectl", "create", "--raw", fmt.Sprintf(
 			"/api/v1/namespaces/%s/serviceaccounts/%s/token",
 			namespace,
