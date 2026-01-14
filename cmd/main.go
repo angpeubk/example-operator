@@ -261,6 +261,11 @@ func main() {
 		setupLog.Error(err, "unable to create controller", "controller", "Example")
 		os.Exit(1)
 	}
+
+	if err = (&appsv1alpha1.Example{}).SetupWebhookWithManager(mgr); err != nil {
+		setupLog.Error(err, "unable to create webhook", "webhook", "Example")
+		os.Exit(1)
+	}
 	// +kubebuilder:scaffold:builder
 
 	if metricsCertWatcher != nil {

@@ -1,0 +1,20 @@
+# this configuration enables the Kustomize to substitute the prefix and namespace
+# for the webhook configuration
+nameReference:
+- kind: Service
+  version: v1
+  fieldSpecs:
+  - kind: MutatingWebhookConfiguration
+    group: admissionregistration.k8s.io
+    path: webhooks/clientConfig/service/name
+  - kind: ValidatingWebhookConfiguration
+    group: admissionregistration.k8s.io
+    path: webhooks/clientConfig/service/name
+
+varReference:
+- path: webhooks/clientConfig/service/namespace
+  kind: MutatingWebhookConfiguration
+  group: admissionregistration.k8s.io
+- path: webhooks/clientConfig/service/namespace
+  kind: ValidatingWebhookConfiguration
+  group: admissionregistration.k8s.io
